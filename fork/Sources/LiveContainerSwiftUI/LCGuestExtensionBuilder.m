@@ -92,7 +92,7 @@ static void appendCommand(struct mach_header_64 *header, uint32_t cmd, const cha
 /// @rpath dependencies of a Mach-O, e.g. "Foo.framework/Foo".
 static NSSet<NSString *> *rpathDependencies(NSString *path) {
     NSMutableSet *deps = [NSMutableSet new];
-    LCParseMachO(path.fileSystemRepresentation, true, ^(const char *p, struct mach_header_64 *header, int fd, void *filePtr) {
+    LCParseMachO(path.fileSystemRepresentation, true, ^(const char *p, struct mach_header_64 *header, int fd, void *filePtr, uint64_t size) {
         uint8_t *cur = (uint8_t *)(header + 1);
         for (uint32_t i = 0; i < header->ncmds; i++) {
             struct load_command *lc = (struct load_command *)cur;
@@ -167,7 +167,45 @@ static void applyAccessorySetup(NSURL *app, NSArray<NSDictionary *> *apps) {
     if (originals || added) [info writeToFile:path atomically:YES];
 }
 
+/// Where an extension's original executable is kept. Hidden, so LiveContainer doesn't sign it with the app.
+static NSString *originalPath(NSString *executable) {
+    return [executable.stringByDeletingLastPathComponent stringByAppendingPathComponent:
+            [NSString stringWithFormat:@".%@.lcoriginal", executable.lastPathComponent]];
+}
+
+/// NO once LiveContainer has turned the executable into a library.
+static BOOL isExecutable(NSString *path) {
+    __block BOOL found = NO, all = YES;
+    LCParseMachO(path.fileSystemRepresentation, true, ^(const char *p, struct mach_header_64 *header, int fd, void *filePtr, uint64_t size) {
+        found = YES;
+        if (header->filetype != MH_EXECUTE) all = NO;
+    });
+    return found && all;
+}
+
+/// The executable to copy: the kept original if LiveContainer patched it, the file itself otherwise.
+static NSString *unpatchedExecutable(NSString *executable) {
+    if (isExecutable(executable)) return executable;
+    NSString *original = originalPath(executable);
+    return isExecutable(original) ? original : nil;
+}
+
 @implementation LCGuestExtensionBuilder
+
++ (void)keepOriginalOfExecutable:(NSString *)path {
+    if (!isExecutable(path)) return;
+    NSFileManager *fm = NSFileManager.defaultManager;
+    NSString *original = originalPath(path);
+    [fm removeItemAtPath:original error:nil];
+    NSError *error = nil;
+    if (![fm copyItemAtPath:path toPath:original error:&error]) {
+        NSLog(@"[LCGuestExtension] couldn't keep %@: %@", path.lastPathComponent, error);
+        return;
+    }
+    // Same date, so the extension doesn't count as changed (signatureForApps).
+    NSDate *date = [fm attributesOfItemAtPath:path error:nil].fileModificationDate;
+    if (date) [fm setAttributes:@{NSFileModificationDate: date} ofItemAtPath:original error:nil];
+}
 
 + (NSArray<NSString *> *)allPoints { return LCGuestExtensionPoints(); }
 + (NSString *)displayNameForPoint:(NSString *)point { return LCGuestExtensionKindName(point); }
@@ -228,9 +266,9 @@ static void applyAccessorySetup(NSURL *app, NSArray<NSDictionary *> *apps) {
     for (NSArray *s in selected) {
         NSDictionary *app = s[0];
         NSString *exec = [app[@"bundlePath"] stringByAppendingFormat:@"/PlugIns/%@/%@", s[1], s[2][@"CFBundleExecutable"]];
-        NSDictionary *attrs = [NSFileManager.defaultManager attributesOfItemAtPath:exec error:nil];
+        NSDictionary *attrs = [NSFileManager.defaultManager attributesOfItemAtPath:unpatchedExecutable(exec) ?: exec error:nil];
         [text appendFormat:@"|%@|%@|%@|%@|%@|%@", app[@"folder"], app[@"isShared"], app[@"name"], s[1],
-                           attrs[NSFileSize], @([attrs.fileModificationDate timeIntervalSince1970])];
+                           attrs[NSFileSize], @((long long)attrs.fileModificationDate.timeIntervalSince1970)];
     }
     return sha256Hex([text dataUsingEncoding:NSUTF8StringEncoding]);
 }
@@ -300,8 +338,19 @@ static void applyAccessorySetup(NSURL *app, NSArray<NSDictionary *> *apps) {
         NSString *dst = isHosted ? [hosted stringByAppendingFormat:@"/LCX%@.lcext", hash] : [plugins stringByAppendingFormat:@"/LCX%@.appex", hash];
         [fm createDirectoryAtPath:dst.stringByDeletingLastPathComponent withIntermediateDirectories:YES attributes:nil error:nil];
         if (![fm copyItemAtPath:src toPath:dst error:error]) return NO;
-        for (NSString *junk in @[@"_CodeSignature", @"embedded.mobileprovision", @"SC_Info", @"LCExtension.dylib", @"LCBroadcast.dylib"]) {
+        NSString *execName = guestInfo[@"CFBundleExecutable"], *srcExec = [src stringByAppendingPathComponent:execName];
+        for (NSString *junk in @[@"_CodeSignature", @"embedded.mobileprovision", @"SC_Info", @"LCExtension.dylib", @"LCBroadcast.dylib",
+                                 @"LCAppExtension.plist", originalPath(srcExec).lastPathComponent]) {
             [fm removeItemAtPath:[dst stringByAppendingPathComponent:junk] error:nil];
+        }
+        NSString *unpatched = unpatchedExecutable(srcExec);
+        if (!unpatched) {
+            if (error) *error = LCGEBError([NSString stringWithFormat:@"%@'s %@ was changed by another version of LiveContainer. Install %@ again, then try once more.", guest[@"name"], appexName, guest[@"name"]]);
+            return NO;
+        }
+        if (![unpatched isEqualToString:srcExec]) {
+            NSString *dstExec = [dst stringByAppendingPathComponent:execName];
+            if (![fm removeItemAtPath:dstExec error:error] || ![fm copyItemAtPath:unpatched toPath:dstExec error:error]) return NO;
         }
 
         // Frameworks from the app that the extension uses, next to it (the extension looks in
@@ -316,9 +365,9 @@ static void applyAccessorySetup(NSURL *app, NSArray<NSDictionary *> *apps) {
             NSString *dylib = [dst stringByAppendingPathComponent:kLCHostedDylibName];
             if (![fm moveItemAtPath:exec toPath:dylib error:error]) return NO;
             __block NSString *patchError = nil;
-            NSString *parseError = LCParseMachO(dylib.fileSystemRepresentation, false, ^(const char *path, struct mach_header_64 *header, int fd, void *filePtr) {
+            NSString *parseError = LCParseMachO(dylib.fileSystemRepresentation, false, ^(const char *path, struct mach_header_64 *header, int fd, void *filePtr, uint64_t size) {
                 if (LCIsMachOEncrypted(header)) { patchError = @"is encrypted"; return; }
-                LCPatchExecSlice(path, header, false);
+                LCPatchExecSlice(path, header, size, false);
                 const char *rpath = "@loader_path/Frameworks";
                 if (!hasCommand(header, LC_RPATH, rpath)) {
                     if (headerRoom(header) < sizeof(struct rpath_command) + rnd8((uint32_t)strlen(rpath) + 1)) { patchError = @"has no room for a search path"; return; }
@@ -340,7 +389,7 @@ static void applyAccessorySetup(NSURL *app, NSArray<NSDictionary *> *apps) {
         if (!isHosted) {
             // Load LiveContainer's runtime first, so the app's environment is set up before its code runs.
             __block NSString *patchError = nil;
-            NSString *parseError = LCParseMachO(exec.fileSystemRepresentation, false, ^(const char *path, struct mach_header_64 *header, int fd, void *filePtr) {
+            NSString *parseError = LCParseMachO(exec.fileSystemRepresentation, false, ^(const char *path, struct mach_header_64 *header, int fd, void *filePtr, uint64_t size) {
                 if (LCIsMachOEncrypted(header)) { patchError = @"is encrypted"; return; }
                 uint64_t need = 0;
                 BOOL needRuntime = !hasCommand(header, LC_LOAD_DYLIB, kRuntimePath);
@@ -399,7 +448,7 @@ static void applyAccessorySetup(NSURL *app, NSArray<NSDictionary *> *apps) {
         __block BOOL signedOK = NO;
         __block NSError *signError = nil;
         dispatch_semaphore_t done = dispatch_semaphore_create(0);
-        [LCUtils signFilesWithZSignWithURLs:toSign completionHandler:^(BOOL success, NSError *e) {
+        [LCUtils signFilesWithURLs:toSign completionHandler:^(BOOL success, NSError *e) {
             signedOK = success;
             signError = e;
             dispatch_semaphore_signal(done);

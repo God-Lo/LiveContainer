@@ -8,6 +8,7 @@
 //
 
 import Foundation
+import UIKit
 
 enum LCForkWidgets {
     private static var apps: [LCAppInfo] {
@@ -35,8 +36,14 @@ enum LCForkWidgets {
         guard let kind = activity.userInfo?["WGWidgetUserInfoKeyKind"] as? String ?? widgetKind(activity),
               let folder = widgetApp(kind: kind, activity: activity),
               let url = launchURL(folder: folder, open: nil) else { return false }
-        DataManager.shared.model.selectedTab = .apps
-        DataManager.shared.model.deepLink = url
+        let model = DataManager.shared.model
+        if model.tabLayout.isVisible("apps") {
+            model.appRequest = .open(url)
+            model.selectedTab = "apps"
+        } else {
+            // The Apps tab is hidden: LCTabView opens links in a sheet then.
+            UIApplication.shared.open(url)
+        }
         return true
     }
 

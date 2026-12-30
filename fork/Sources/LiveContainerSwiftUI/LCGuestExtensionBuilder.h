@@ -24,6 +24,10 @@ NS_ASSUME_NONNULL_BEGIN
 + (NSString *)installedSignature;
 /// App folders whose extensions the running LiveContainer contains.
 + (NSSet<NSString *> *)installedFolders;
+/// LiveContainer turns the executables of apps' extensions into libraries when it installs or patches an app
+/// (for its helper processes). Called right before: keeps the executable aside, hidden next to it, since
+/// iOS can only start the original. Does nothing for one that's already a library.
++ (void)keepOriginalOfExecutable:(NSString *)path;
 /// Replaces the copied extensions in `app` (a writable copy of LiveContainer.app) with these apps'.
 + (BOOL)addExtensionsOfApps:(NSArray<NSDictionary *> *)apps toApp:(NSURL *)app error:(NSError **)error;
 @end

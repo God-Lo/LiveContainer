@@ -75,7 +75,7 @@ struct OpenGuestAppIntent: AppIntent {
     static var parameterSummary: some ParameterSummary { Summary("Open \(\.$app)") }
 
     func perform() async throws -> some IntentResult {
-        let launcher = LaunchAppExtension()
+        let launcher = LaunchAppIntent()
         launcher.launchURL = launchURL(for: app, openURL: nil)
         _ = try await launcher.perform()
         return .result()
@@ -95,7 +95,7 @@ struct OpenURLInGuestAppIntent: AppIntent {
     static var parameterSummary: some ParameterSummary { Summary("Open \(\.$url) in \(\.$app)") }
 
     func perform() async throws -> some IntentResult {
-        let launcher = LaunchAppExtension()
+        let launcher = LaunchAppIntent()
         launcher.launchURL = launchURL(for: app, openURL: url)
         _ = try await launcher.perform()
         return .result()

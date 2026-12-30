@@ -9,11 +9,7 @@
 #import "LCSelfIPABuilder.h"
 #import <dlfcn.h>
 #import "../../../LiveContainerSwiftUI/Utilities/LCUtils.h"
-#import "../../../ZSign/zsigner.h"
-
-@interface LCUtils (LCSelfIPABuilder)
-+ (void)loadStoreFrameworksWithError2:(NSError **)error;
-@end
+#import "../../../LiveContainerSwiftUI/codesign/CodeSigner.h"
 
 static NSError *LCSIError(NSString *message) {
     return [NSError errorWithDomain:@"LiveContainer.SelfUpdate" code:1 userInfo:@{NSLocalizedDescriptionKey: message}];
@@ -57,11 +53,19 @@ static NSError *LCSIError(NSString *message) {
     }
     NSData *data = [NSPropertyListSerialization dataWithPropertyList:ent format:NSPropertyListXMLFormat_v1_0 options:0 error:error];
     if (!data) return NO;
-    if (![NSClassFromString(@"ZSigner") adhocSignMachOAtPath:exec.path bundleId:bundleId entitlementData:data]) {
+    // Sign a copy outside the bundle: next to its Info.plist, the signer would treat the executable as the
+    // whole bundle and require everything inside to be signed first. SideStore signs the bundle itself.
+    NSFileManager *fm = NSFileManager.defaultManager;
+    NSURL *dir = [fm.temporaryDirectory URLByAppendingPathComponent:[@"LCSelfSign-" stringByAppendingString:NSUUID.UUID.UUIDString]];
+    NSURL *copy = [dir URLByAppendingPathComponent:exec.lastPathComponent];
+    BOOL done = [fm createDirectoryAtURL:dir withIntermediateDirectories:YES attributes:nil error:error] && [fm copyItemAtURL:exec toURL:copy error:error];
+    if (done && ![SecuritySigner adhocSignMachOAtPath:copy bundleId:bundleId entitlementData:data]) {
         if (error) *error = LCSIError([NSString stringWithFormat:@"Failed to sign %@", exec.lastPathComponent]);
-        return NO;
+        done = NO;
     }
-    return YES;
+    done = done && [fm removeItemAtURL:exec error:error] && [fm moveItemAtURL:copy toURL:exec error:error];
+    [fm removeItemAtURL:dir error:nil];
+    return done;
 }
 
 + (NSURL *)copyBundleWithError:(NSError **)error {
@@ -77,10 +81,6 @@ static NSError *LCSIError(NSString *message) {
 
 + (BOOL)signBundle:(NSURL *)app error:(NSError **)error {
     NSFileManager *fm = NSFileManager.defaultManager;
-    NSError *loadError = nil;
-    [LCUtils loadStoreFrameworksWithError2:&loadError];
-    if (loadError) { if (error) *error = loadError; return NO; }
-
     NSString *entXML = getExecutableEntitlementXML(NSBundle.mainBundle.executablePath);
     NSDictionary *mainEnt = entXML ? [NSPropertyListSerialization propertyListWithData:[entXML dataUsingEncoding:NSUTF8StringEncoding] options:0 format:nil error:nil] : nil;
     NSString *teamId = mainEnt[@"com.apple.developer.team-identifier"];

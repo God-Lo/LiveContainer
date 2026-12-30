@@ -11,10 +11,8 @@ struct LiveContainerSwiftUIApp : SwiftUI.App {
     @UIApplicationDelegateAdaptor(AppDelegate.self) var appDelegate
     
     init() {
+        DataManager.shared.model.selectStartupTab()
         let fm = FileManager()
-        var tempAppDataFolderNames : [String] = []
-        var tempTweakFolderNames : [String] = []
-        
         var tempApps: [LCAppModel] = []
         var tempArm32EmuApps: [LCAppModel] = []
         var tempHiddenApps: [LCAppModel] = []
@@ -64,6 +62,28 @@ struct LiveContainerSwiftUIApp : SwiftUI.App {
                     }
                 }
             }
+        } catch {
+            NSLog("[LC] error:\(error)")
+        }
+        
+        let model = DataManager.shared.model
+        model.apps = model.gridOrder(hidden: false).restore(tempApps, id: \.gridIdentifier)
+        model.arm32EmuApps = tempArm32EmuApps
+        model.hiddenApps = model.gridOrder(hidden: true).restore(tempHiddenApps, id: \.gridIdentifier)
+        if let tempURLSchemes {
+            UserDefaults.lcShared().set(Array(tempURLSchemes), forKey: "LCGuestURLSchemes")
+        }
+        LCFork.appsLoaded((tempApps + tempHiddenApps).map { $0.appInfo }) // fork
+        Task {
+            await Self.initMiscellaneous()
+        }
+    }
+    private static func initMiscellaneous() async {
+        let fm = FileManager()
+        var tempAppDataFolderNames : [String] = []
+        var tempTweakFolderNames : [String] = []
+
+        do {
             // load document folders
             try fm.createDirectory(at: LCPath.dataPath, withIntermediateDirectories: true)
             let dataDirs = try fm.contentsOfDirectory(atPath: LCPath.dataPath.path)
@@ -84,21 +104,16 @@ struct LiveContainerSwiftUIApp : SwiftUI.App {
                     continue
                 }
                 let folderName = tweakDir.hasSuffix(".disabled") ? String(tweakDir.dropLast(".disabled".count)) : tweakDir
-                tempTweakFolderNames.append(folderName)
+                if folderName.caseInsensitiveCompare(LCAddOn.folderName) != .orderedSame {
+                    tempTweakFolderNames.append(folderName)
+                }
             }
         } catch {
             NSLog("[LC] error:\(error)")
         }
         
-        DataManager.shared.model.apps = tempApps
-        DataManager.shared.model.arm32EmuApps = tempArm32EmuApps
-        DataManager.shared.model.hiddenApps = tempHiddenApps
         DataManager.shared.model.appDataFolderNames = tempAppDataFolderNames
         DataManager.shared.model.tweakFolderNames = tempTweakFolderNames
-        LCFork.appsLoaded((tempApps + tempHiddenApps).map { $0.appInfo }) // fork
-        if let tempURLSchemes {
-            UserDefaults.lcShared().set(Array(tempURLSchemes), forKey: "LCGuestURLSchemes")
-        }
     }
     
     var body: some Scene {
@@ -106,7 +121,6 @@ struct LiveContainerSwiftUIApp : SwiftUI.App {
             LCTabView()
                 .handlesExternalEvents(preferring: ["*"], allowing: ["*"])
                 .environmentObject(DataManager.shared.model)
-                .environmentObject(LCAppSortManager.shared)
         }
         
         if UIApplication.shared.supportsMultipleScenes, #available(iOS 16.1, *) {

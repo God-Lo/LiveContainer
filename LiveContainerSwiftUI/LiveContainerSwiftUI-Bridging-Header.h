@@ -9,12 +9,13 @@
 #include "LCAppInfo.h"
 #include "../LiveContainer/LCSharedUtils.h"
 #include "Utilities/LCUtils.h"
+#include "Utilities/LCUITweakHelper.h"
 #include "Utilities/unarchive.h"
-#include "../MultitaskSupport/AppSceneViewController.h"
-#include "../MultitaskSupport/DecoratedAppSceneViewController.h"
-#include "../MultitaskSupport/LCStatusBarManager.h"
-#include "../MultitaskSupport/PiPManager.h"
-#include "../MultitaskSupport/VirtualWindowsHostView.h"
+#include "MultitaskSupport/AppSceneViewController.h"
+#include "MultitaskSupport/DecoratedAppSceneViewController.h"
+#include "MultitaskSupport/LCStatusBarManager.h"
+#include "MultitaskSupport/PiPManager.h"
+#include "MultitaskSupport/VirtualWindowsHostView.h"
 #include "../LiveContainer/FoundationPrivate.h"
 #include "../fork/Sources/LiveContainerSwiftUI/LCSelfIPABuilder.h" // fork
 #include "../fork/Sources/LiveContainerSwiftUI/LCGuestExtensionBuilder.h" // fork

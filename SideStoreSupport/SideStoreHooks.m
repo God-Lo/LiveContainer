@@ -9,6 +9,7 @@
 #include "XPCServer.h"
 #import "../fork/Sources/LiveContainerShared/LCForkSource.h"  // fork
 #import <sys/sysctl.h>
+#import <sys/utsname.h>
 @import UserNotifications;
 @import UIKit;
 @import CoreData;
@@ -225,8 +226,12 @@ static void SSInstallVersionWindow(UIWindowScene *windowScene)
     size_t size = 32;
     char iosBuild[32];
     sysctlbyname("kern.osversion", iosBuild, &size, NULL, 0);
+    
+    struct utsname systemInfo;
+    uname(&systemInfo);
+    
     bool isPhone = UIDevice.currentDevice.userInterfaceIdiom == UIUserInterfaceIdiomPhone;
-    NSString* allVersionString = [NSString stringWithFormat:isPhone ? @"LC %@, SS %@\niOS %@ (%s)" : @"LC %@, SS %@, iOS %@ (%s)", LCVersion, SSVersion, osVersion, iosBuild];
+    NSString* allVersionString = [NSString stringWithFormat:isPhone ? @"LC %@, SS %@\niOS %@ (%s), %s" : @"LC %@, SS %@, iOS %@ (%s), %s", LCVersion, SSVersion, osVersion, iosBuild, systemInfo.machine];
 
     UILabel* versionLabel = [UILabel new];
     versionLabel.translatesAutoresizingMaskIntoConstraints = NO;
