@@ -19,6 +19,15 @@
       "screenshotURLs": [],
       "versions": [
         {
+          "version": "3.8.18.1",
+          "buildVersion": "3.8.18.1",
+          "date": "2026-12-30T15:53:20Z",
+          "localizedDescription": "Updated to LiveContainer 3.8.18: add-ons, app grid, editable tab bar, a new signer and many fixes. The fork's app extensions and Shortcuts were adapted to it.",
+          "downloadURL": "https://github.com/God-Lo/LiveContainer/releases/download/3.8.18.1/LiveContainer+SideStore.ipa",
+          "size": 22240475,
+          "minOSVersion": "15.0"
+        },
+        {
           "version": "3.8.11.25",
           "buildVersion": "3.8.11.25",
           "date": "2026-11-27T09:50:33Z",
